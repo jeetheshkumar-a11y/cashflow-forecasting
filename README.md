@@ -122,7 +122,7 @@ The environment that produced these results had no access to Kaggle or Hugging F
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-pytest -q                                   # 14 tests, ~20 s
+pytest -q                                   # 20 tests
 streamlit run app/streamlit_app.py          # demo (uses the trained models in artifacts/)
 
 python scripts/run_experiment.py --quick    # ~5 min smoke run -> results_quick/
@@ -164,3 +164,64 @@ A file-by-file description is in **[docs/FILES.md](docs/FILES.md)**, and the ful
 * Lopez-Rojas et al., *PaySim: A financial mobile money simulator for fraud detection*, 2016.
 * Ansari et al., *Chronos: Learning the Language of Time Series*, 2024.
 * [MAPIE](https://github.com/scikit-learn-contrib/MAPIE), [Darts](https://unit8co.github.io/darts/), [Prophet](https://facebook.github.io/prophet/).
+
+
+## Real bank-account experiment with Berka
+
+Download `trans.asc` from the [PKDD99 file mirror](https://github.com/jlacko/berka-dataset)
+into `data/berka/`. The [CTU repository](https://relational.fel.cvut.cz/dataset/Financial)
+provides academic provenance. The optional `account.asc` file is unnecessary for this experiment.
+Amounts are Czech koruna (CZK). These historical customers have unknown freelancer status.
+The reused income and expense columns represent account credits and debits, including transfers.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/run_berka.py --quick
+.\.venv\Scripts\python.exe scripts/run_berka.py --users 200 --seeds 3 --epochs 25
+```
+
+For a fast baseline check, use `--models seasonal ridge --users 20`. Add `ets` to
+`--models` to include the slower ETS baseline. Default models are mean, seasonal
+average, Ridge, LSTM, GRU and N-BEATS. Quick mode uses at most 20 accounts, one seed
+and two epochs, and retains the selected models.
+
+The loader checks daily net transactions against candidate recorded closing balances,
+independently of intraday row order. It preserves recorded balances, permits up to
+1 CZK daily rounding discrepancy (`--balance-tolerance`), and excludes entire accounts
+with larger discrepancies or an ambiguous opening day. Every account appears in
+`reconciliation.csv`. Missing days inside observed histories have zero flows and the
+previous balance. Histories end at each account's final observed transaction.
+
+Calendar partitions end exclusively at 1997-01-01 (training), 1997-07-01 (validation),
+1998-01-01 (calibration), and the day after the dataset's final date (test). Every
+30-day target stays inside its partition. Inputs use the preceding 90 observed days.
+Evaluation origins are 30 days apart. Only accounts with windows in all four
+partitions are eligible, and account sampling is seeded. The same accounts occur
+across partitions, so results measure forecasting later periods for known accounts.
+Change dates with `--train-until`, `--val-until` and `--cal-until`.
+
+Each execution creates a new UTC-stamped folder under `results/berka/` and a matching
+folder under `artifacts/berka/`. Its manifest records settings, dataset SHA256,
+package versions, account IDs, split dates, actual window ranges and completion
+status. Failed runs retain an error and partial outputs. Models and calibration
+are stored per seed, alongside per-seed metrics, uncertainty, shortfall risk,
+user-level paired bootstrap comparisons and a CZK comparison figure. Summary
+accuracy averages all seeds, with population seed standard deviation.
+
+The Streamlit demo currently uses the original simulator models and INR labels.
+Berka models and their CZK calibration are evaluated through this separate runner.
+Raw Berka files are ignored by Git. Review generated results and model sizes before
+staging files for a commit.
+
+
+For a shorter Berka comparison on a CPU, use fewer accounts and seeds and sample
+training origins weekly. This reduces training work and changes the experimental
+settings, which the manifest records.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/run_berka.py --users 50 --seeds 1 --epochs 10 --train-step 7
+```
+
+The runner prints preprocessing, model-fit and per-epoch progress by default.
+Use `--verbose 1` for batch progress, or `--verbose 0` for silent epochs.
+Ctrl+C marks the run as interrupted and retains completed model outputs.
+A new invocation starts a fresh experiment.

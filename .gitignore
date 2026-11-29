@@ -14,3 +14,4 @@ data/PS_*.csv          # PaySim CSV from Kaggle (~470 MB) - download it yourself
 # prediction caches and smoke-run output (re-created by the scripts)
 results/cache/
 results_quick/
+data/berka/

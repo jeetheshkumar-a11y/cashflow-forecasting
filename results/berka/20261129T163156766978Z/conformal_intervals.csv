@@ -1,0 +1,9 @@
+model,nominal,method,coverage,mean width,seed,currency
+Seasonal avg (last 3 months),0.9,standard,0.8697478991596639,57769.40000000003,0,CZK
+Seasonal avg (last 3 months),0.9,normalized,0.8907563025210085,53088.826810325256,0,CZK
+Seasonal avg (last 3 months),0.8,standard,0.7941176470588235,35226.93333333335,0,CZK
+Seasonal avg (last 3 months),0.8,normalized,0.7563025210084033,33040.13727261461,0,CZK
+Ridge (linear),0.9,standard,0.9411764705882353,109796.53869170086,0,CZK
+Ridge (linear),0.9,normalized,0.9327731092436975,102559.6144533274,0,CZK
+Ridge (linear),0.8,standard,0.8319327731092437,63103.18437874834,0,CZK
+Ridge (linear),0.8,normalized,0.8571428571428571,76672.60263000432,0,CZK

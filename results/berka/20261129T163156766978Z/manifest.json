@@ -1,0 +1,103 @@
+{
+  "status": "complete",
+  "started_utc": "20261129T163156766978Z",
+  "dataset": "PKDD99 Berka transactions",
+  "source": "https://relational.fel.cvut.cz/dataset/Financial",
+  "currency": "CZK",
+  "lookback": 90,
+  "horizon": 30,
+  "python": "3.12.0 (tags/v3.12.0:0fb18b0, Oct  2 2023, 13:03:39) [MSC v.1935 64 bit (AMD64)]",
+  "settings": {
+    "csv": "C:\\Users\\elect\\OneDrive\\Desktop\\cash flow DLG\\cashflow-forecasting\\data\\berka\\trans.asc",
+    "users": 20,
+    "seeds": 1,
+    "epochs": 25,
+    "models": [
+      "seasonal",
+      "ridge"
+    ],
+    "train_until": "1997-01-01",
+    "val_until": "1997-07-01",
+    "cal_until": "1998-01-01",
+    "train_step": 3,
+    "eval_step": 30,
+    "selection_seed": 2024,
+    "balance_tolerance": 1.0,
+    "out": "C:\\Users\\elect\\OneDrive\\Desktop\\cash flow DLG\\cashflow-forecasting\\results\\berka",
+    "artifacts": "C:\\Users\\elect\\OneDrive\\Desktop\\cash flow DLG\\cashflow-forecasting\\artifacts\\berka",
+    "quick": false
+  },
+  "artifact_directory": "C:\\Users\\elect\\OneDrive\\Desktop\\cash flow DLG\\cashflow-forecasting\\artifacts\\berka\\20261129T163156766978Z",
+  "notes": [
+    "Accounts are historical bank customers; freelancer status is unknown.",
+    "Income and expense mean account inflows and outflows, including transfers.",
+    "Account selection uses reconciliation and availability in all four periods.",
+    "Same accounts occur across time splits; this evaluates future periods for known accounts.",
+    "Shortfall calibration assumes approximately exchangeable errors."
+  ],
+  "dataset_sha256": "75ab2f39df9d79d79c5c900de90ddd28248b689f214598ac9fa2ff0f574a70d2",
+  "packages": {
+    "numpy": "2.5.5",
+    "pandas": "3.1.1",
+    "scikit-learn": "1.9.1",
+    "matplotlib": "3.11.2",
+    "joblib": "1.6.0"
+  },
+  "account_ids": [
+    377,
+    379,
+    435,
+    660,
+    775,
+    793,
+    848,
+    992,
+    1122,
+    1241,
+    1450,
+    1490,
+    1700,
+    3223,
+    3797,
+    4423,
+    5837,
+    6400,
+    6434,
+    10963
+  ],
+  "eligible_accounts": 3093,
+  "reconciled_accounts": 4424,
+  "excluded_accounts": 76,
+  "boundaries_exclusive_end": [
+    "1993-01-01",
+    "1997-01-01",
+    "1997-07-01",
+    "1998-01-01",
+    "1999-01-01"
+  ],
+  "windows": {
+    "train": 3107,
+    "val": 120,
+    "cal": 120,
+    "test": 238
+  },
+  "window_dates": {
+    "train": {
+      "first_origin": "1993-04-03",
+      "last_target": "1996-12-31"
+    },
+    "val": {
+      "first_origin": "1997-01-01",
+      "last_target": "1997-06-29"
+    },
+    "cal": {
+      "first_origin": "1997-07-01",
+      "last_target": "1997-12-27"
+    },
+    "test": {
+      "first_origin": "1998-01-01",
+      "last_target": "1998-12-26"
+    }
+  },
+  "finished_utc": "2026-11-29T16:34:03.886574+00:00"
+}

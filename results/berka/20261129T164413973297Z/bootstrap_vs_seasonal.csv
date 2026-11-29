@@ -1,0 +1,4 @@
+model,seed,currency,MAE difference vs seasonal,95% lower,95% upper
+Mean (90d),0,CZK,-220.21122748219526,-366.5625198578595,-92.07163859063954
+Seasonal avg (last 3 months),0,CZK,0.0,0.0,0.0
+Ridge (linear),0,CZK,-339.2104718478226,-688.217097586336,1.8363992669292335
