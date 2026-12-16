@@ -114,6 +114,44 @@ class ETS(Model):
         return np.array([o[0] for o in out]), np.array([o[1] for o in out])
 
 
+# ---------------------------------------------------------------- ARIMA
+def _arima_one(y, H):
+    """Seasonal ARIMA(1,0,1)x(1,0,0)_7 with a constant: short-term memory plus a
+    weekly rhythm.  Falls back to the mean when the fit fails (e.g. all zeros)."""
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if np.allclose(y, y[0]):
+            return np.full(H, max(float(y.mean()), 0.0))
+        try:
+            m = SARIMAX(y, order=(1, 0, 1), seasonal_order=(1, 0, 0, 7), trend="c").fit(disp=False)
+            f = m.forecast(H)
+            if not np.all(np.isfinite(f)):
+                raise ValueError("non-finite forecast")
+        except Exception:  # pragma: no cover - numerical failure -> mean
+            f = np.full(H, y.mean())
+    return np.clip(f, 0, None)
+
+
+class ARIMAModel(Model):
+    """Classical Box-Jenkins model, fitted per user and per forecast origin on
+    the last ``history`` days (only data before the origin), separately for
+    income and for expenses."""
+    name = "ARIMA"
+
+    def __init__(self, history=180, n_jobs=-1):
+        self.history, self.n_jobs = history, n_jobs
+
+    def predict(self, W, S):
+        H = W.y_inc.shape[1]
+
+        def job(u, t):
+            lo = max(0, t - self.history)
+            return _arima_one(S.inc[u][lo:t], H), _arima_one(S.exp[u][lo:t], H)
+        out = Parallel(n_jobs=self.n_jobs, batch_size=32)(delayed(job)(u, t) for u, t in zip(W.user, W.origin))
+        return np.array([o[0] for o in out]), np.array([o[1] for o in out])
+
+
 # ---------------------------------------------------------------- Prophet
 def _prophet_one(dates, y, H, freq):
     logging.getLogger("cmdstanpy").setLevel(logging.ERROR)

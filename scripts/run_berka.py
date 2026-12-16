@@ -25,7 +25,8 @@ import pandas as pd
 from cashflow.berka import DEFAULT_PATH, calendar_origins, load_berka
 from cashflow.features import Series, make_windows
 from cashflow.metrics import paired_bootstrap, per_window_errors
-from cashflow.models.baselines import ETS, HistoricMean, RidgeDirect, SeasonalNaive
+from cashflow.models.baselines import ARIMAModel, ETS, HistoricMean, RidgeDirect, SeasonalNaive
+from cashflow.models.xgb import XGBForecaster
 from cashflow.models.deep import KerasForecaster
 from cashflow.pipeline import fit_predict, point_table, uncertainty_report
 
@@ -74,7 +75,8 @@ def run(args, out, artifacts, manifest):
     write_json(out / "manifest.json", manifest)
     print(json.dumps(manifest["windows"]), flush=True)
     baseline_factories = {"mean": HistoricMean, "seasonal": lambda: SeasonalNaive(3),
-                          "ridge": RidgeDirect, "ets": lambda: ETS(n_jobs=1)}
+                          "ridge": RidgeDirect, "ets": lambda: ETS(n_jobs=1),
+                          "arima": ARIMAModel, "xgboost": XGBForecaster}
     metrics, intervals, risks, bootstrap, calibrations = [], [], [], [], {}
     reference = SeasonalNaive(3).predict(windows["test"], series)
     reference_error = per_window_errors(windows["test"], *reference)
@@ -149,8 +151,9 @@ def main():
     parser.add_argument("--epochs", type=int, default=25)
     parser.add_argument("--verbose", type=int, choices=[0, 1, 2], default=2,
                         help="Keras progress: 0 silent, 1 batch progress, 2 one line per epoch")
-    parser.add_argument("--models", nargs="+", choices=["mean", "seasonal", "ridge", "ets", "lstm", "gru", "nbeats"],
-                        default=["mean", "seasonal", "ridge", "lstm", "gru", "nbeats"])
+    parser.add_argument("--models", nargs="+",
+                        choices=["mean", "seasonal", "ridge", "ets", "arima", "xgboost", "lstm", "gru", "nbeats"],
+                        default=["mean", "seasonal", "ridge", "arima", "xgboost", "lstm", "gru", "nbeats"])
     parser.add_argument("--train-until", default="1997-01-01")
     parser.add_argument("--val-until", default="1997-07-01")
     parser.add_argument("--cal-until", default="1998-01-01")

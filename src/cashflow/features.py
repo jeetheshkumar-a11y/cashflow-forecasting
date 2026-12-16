@@ -70,6 +70,8 @@ class Windows:
     persona: np.ndarray
     b0: np.ndarray       # balance at the start of the forecast window
     sigma: np.ndarray    # recent volatility of H-period net flow (for normalized conformal)
+    sigma_inc: np.ndarray = None   # same, for H-period income alone
+    sigma_exp: np.ndarray = None   # same, for H-period expenses alone
 
     def __len__(self):
         return len(self.user)
@@ -87,9 +89,16 @@ def _net_volatility(inc, exp, t, H, s, lookback=180):
     return float(roll.std() + 0.1 * s * H)
 
 
+def _flow_volatility(x, t, H, s, lookback=180):
+    """Like ``_net_volatility`` but for one flow (income or expense alone)."""
+    seg = x[max(0, t - lookback):t]
+    roll = np.convolve(seg, np.ones(H), mode="valid")
+    return float(roll.std() + 0.1 * s * H)
+
+
 def make_windows(S: Series, origins: dict, L: int, H: int) -> Windows:
     """``origins``: dict user -> iterable of origin indices."""
-    X, y, sc, yi, ye, us, org, od, per, b0, sig = ([] for _ in range(11))
+    X, y, sc, yi, ye, us, org, od, per, b0, sig, sgi, sge = ([] for _ in range(13))
     for u in S.users:
         inc, exp, bal, cal = S.inc[u], S.exp[u], S.bal[u], S.cal[u]
         for t in origins.get(u, []):
@@ -109,6 +118,8 @@ def make_windows(S: Series, origins: dict, L: int, H: int) -> Windows:
             sc.append(s); us.append(u); org.append(t); od.append(S.dates[u][t])
             per.append(S.persona[u]); b0.append(b)
             sig.append(_net_volatility(inc, exp, t, H, s))
+            sgi.append(_flow_volatility(inc, t, H, s))
+            sge.append(_flow_volatility(exp, t, H, s))
     return Windows(np.array(X, "float32"), np.array(y, "float32"), np.array(sc), np.array(yi),
                    np.array(ye), np.array(us), np.array(org), np.array(od), np.array(per),
-                   np.array(b0), np.array(sig))
+                   np.array(b0), np.array(sig), np.array(sgi), np.array(sge))

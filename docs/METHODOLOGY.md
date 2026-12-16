@@ -96,8 +96,10 @@ the same factor and un-scaled after prediction.
 | Seasonal naive (last month) | naive | same calendar day last month |
 | Seasonal avg (last 3 months) | naive | average of the same calendar day over the last 3 months; **reference model** for skill scores |
 | ETS | statistical | Holt-Winters ETS(A,N,A), weekly seasonality, refit per user and origin (statsmodels) |
+| ARIMA | statistical | seasonal ARIMA(1,0,1)×(1,0,0)₇ with a constant (statsmodels SARIMAX), refit per user and origin on the last 180 days, separately for income and expenses; falls back to the mean if a fit fails |
 | Prophet | statistical | weekly + monthly seasonality + month-start / month-end regressors. Slow, so run on every 4th user; compared on that subset |
 | Ridge (linear) | global ML | linear map from the flattened 90×9 window to the 60 outputs; the "simple ML" bar to clear |
+| XGBoost | global ML (trees) | gradient-boosted trees on 37 summary features (sums over 7–90 days, activity, volatility, irregular-income features, same window 1–3 months ago, cushion, calendar). Separate L1 regressors for the 30-day income and expense totals, spread over days with the person's 3-month calendar profile; a third regressor forecasts **net directly**. Objective and settings chosen on the validation period only |
 | LSTM | deep | 2 stacked layers (64→32) + dense head, direct 60-value output |
 | GRU | deep | same as LSTM with GRU cells |
 | N-BEATS | deep, "newer" | generic N-BEATS (Oreshkin et al., ICLR 2020): 6 fully-connected blocks with backcast/forecast residual links, written in Keras |
@@ -112,6 +114,53 @@ targets only*.
 Why N-BEATS in Keras rather than Darts: the project brief asks for TensorFlow/Keras; Darts'
 N-BEATS is PyTorch. The architecture is the same. Darts would be a natural way to add more models
 (TFT, TiDE, NHiTS) later.
+
+## 5b. Income, expenses and net forecast separately (`src/cashflow/analysis.py`)
+
+Every model forecasts daily income and daily expenses; net = income − expenses. They are now
+scored **separately** (MAE, bias = average over/under-forecast, WAPE, skill vs the reference),
+because the three answer different questions: *will I get paid?* (income, hard and irregular),
+*what will I spend?* (expenses, regular), *will I be OK?* (net). Each target also gets its own
+normalized conformal interval (its own volatility σ from the person's last 180 days), so the
+app can say "income ₹40–75k, expenses ₹38–45k". XGBoost additionally forecasts net **directly**,
+which answers a design question: is it better to forecast net in one step, or as income minus
+expenses?
+
+**Seed robustness.** Significance tests in sections 6–7 use one training run (seed 0) per deep
+model. `results/seed_robustness.csv` repeats the key comparison (each deep model vs the best
+non-deep model, per target) for **every** seed, so a claim is only made if it holds across runs.
+
+## 5c. Irregular income (`src/cashflow/irregularity.py`)
+
+From the 180 days before each forecast origin (never after): ADI (average days between income
+payments), CV² of payment sizes, days since the last payment, longest gap, month-to-month income
+volatility, and the share of income from the single biggest payment. Patterns follow
+**Syntetos & Boylan (2005)**: smooth / erratic / intermittent / lumpy (cut-offs ADI 1.32,
+CV² 0.49). Almost all freelance windows are intermittent or lumpy, so results are also reported
+by **volatility tertile** (steady / variable / highly volatile monthly income). An **income
+drought** is a 30-day window bringing less than 25% of the person's usual income; we measure how
+often each model sees one coming (point forecast or pessimistic 80% bound below 25% of usual).
+
+## 5d. Financial alerts and stress tests (`src/cashflow/alerts.py`, `forecast_api.py`)
+
+Six rules turn forecasts into alerts: SHORTFALL (P(balance < 0) ≥ 50% critical, ≥ 20% warning),
+LOW_RUNWAY (balance < 30 days of forecast spending), DEFICIT (forecast net < 0; critical if even
+the optimistic bound is negative), INCOME_DROUGHT, BIG_BILL (one day > 20% of the month's
+spending), SPENDING_UP (last 30 days > 1.3× the usual). The SHORTFALL alert is **evaluated** on
+test windows that start with a non-negative balance: precision, recall, false-alarm rate and
+warning time, against a no-model rule of thumb (balance below one month of past spending).
+
+What-if scenarios change the forecast flows (client pays 15 days late, 40% less income, medical
+emergency of half a month's spending, 30% more festival spending, a combined bad month) and
+recompute the shortfall probability with the same conformal error distribution.
+
+## 5e. Is the synthetic data realistic? (`scripts/check_realism.py`)
+
+Seven unit-free statistics (days per month with income / spending, month-to-month income swing,
+share of deficit months, biggest income day's share, early-month spending share, longest income
+gap) are compared between the simulator and 500 real Berka bank accounts. Berka customers are
+mostly salaried 1990s customers, so the simulator is *meant* to differ on income volatility; the
+check shows where it matches real accounts and where it deliberately or necessarily differs.
 
 ## 6. Comparing models honestly (`src/cashflow/metrics.py`)
 
@@ -160,6 +209,10 @@ coverage on later test months and on the shifted world instead of assuming it.
   statement, which the demo accepts.
 * PaySim and Chronos code paths were written and unit-checked for interfaces but could not be
   executed here (no access to Kaggle or Hugging Face). Run them locally to add those rows.
+* Alerts thresholds (20% / 50%, 30 days of runway, …) are sensible defaults, not tuned per person.
+  Real users would want to set them.
+* The simulator's default world was kept unchanged so that results stay comparable with earlier
+  runs; realism is checked against real accounts instead of re-tuning the simulator.
 * Prophet is evaluated on a 50-user subset because it is slow (one fit per user, origin and series).
 * Hyper-parameters of the deep models were set once and not tuned extensively. A tuned model
   might do somewhat better, but the same is true for the baselines.

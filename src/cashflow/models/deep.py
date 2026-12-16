@@ -21,6 +21,19 @@ def _keras():
     return keras
 
 
+def total_mae_loss(y_true, y_pred):
+    """Absolute error of the 30-day *totals* (income and expense) + squared error of the
+    daily path.  Plain daily MAE collapses to forecasting zero (the median day of a
+    freelancer has no income), so the median is targeted on the total instead."""
+    from keras import ops
+    H = ops.shape(y_true)[-1] // 2
+    ti, te = ops.sum(y_true[:, :H], axis=1), ops.sum(y_true[:, H:], axis=1)
+    pi, pe = ops.sum(y_pred[:, :H], axis=1), ops.sum(y_pred[:, H:], axis=1)
+    hf = ops.cast(H, "float32")
+    total = (ops.abs(ti - pi) + ops.abs(te - pe)) / hf
+    return total + ops.mean(ops.square(y_true - y_pred), axis=1)
+
+
 def build_rnn(L, F, H, cell="lstm", units=64, dropout=0.1):
     keras = _keras()
     layers = keras.layers
@@ -58,13 +71,15 @@ class KerasForecaster(Model):
     global_model = True
 
     def __init__(self, kind="lstm", epochs=30, batch_size=256, lr=1e-3, seed=0, verbose=0, patience=4,
-                 target_clip=60.0):
+                 target_clip=60.0, loss="mse"):
         # target_clip: rare huge payments (>60x the usual daily flow) are winsorized
         # during *training only* so a handful of spikes do not dominate the MSE loss
         self.target_clip = target_clip
         self.kind, self.epochs, self.batch_size, self.lr = kind, epochs, batch_size, lr
         self.seed, self.verbose, self.patience = seed, verbose, patience
-        self.name = {"lstm": "LSTM", "gru": "GRU", "nbeats": "N-BEATS"}[kind]
+        # loss="mae" trains for the median (what MAE scores); "mse" (default) for the mean
+        self.loss = loss
+        self.name = {"lstm": "LSTM", "gru": "GRU", "nbeats": "N-BEATS"}[kind] + ("" if loss == "mse" else f" ({loss} loss)")
         self.net = None
         self.history = None
 
@@ -79,7 +94,8 @@ class KerasForecaster(Model):
         N, L, F = W.X.shape
         H = W.y.shape[1] // 2
         self.net = self._build(L, F, H)
-        self.net.compile(optimizer=keras.optimizers.Adam(self.lr, clipnorm=1.0), loss="mse")
+        loss = total_mae_loss if self.loss == "total_mae" else self.loss
+        self.net.compile(optimizer=keras.optimizers.Adam(self.lr, clipnorm=1.0), loss=loss)
         cb = []
         val = None
         if W_val is not None and len(W_val):

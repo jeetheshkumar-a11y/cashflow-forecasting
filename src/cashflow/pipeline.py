@@ -42,7 +42,7 @@ class Split:
 def fit_predict(model, Wtr, Wval, S, eval_sets: dict):
     t0 = time.time()
     if getattr(model, "global_model", False):
-        if hasattr(model, "kind"):
+        if hasattr(model, "kind") or getattr(model, "uses_validation", False):
             model.fit(Wtr, S, W_val=Wval)
         else:
             model.fit(Wtr, S)
