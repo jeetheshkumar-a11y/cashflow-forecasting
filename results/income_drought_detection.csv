@@ -1,0 +1,21 @@
+model,rule,droughts,flagged,recall,precision
+Mean (90d),point forecast < 25% of usual,531,0,0.0,
+Mean (90d),pessimistic bound (P10) < 25% of usual,531,2310,0.8888888888888888,0.20432900432900433
+Seasonal naive (last month),point forecast < 25% of usual,531,469,0.2787193973634652,0.31556503198294245
+Seasonal naive (last month),pessimistic bound (P10) < 25% of usual,531,2372,0.7721280602636534,0.17284991568296795
+Seasonal avg (last 3 months),point forecast < 25% of usual,531,3,0.0018832391713747645,0.3333333333333333
+Seasonal avg (last 3 months),pessimistic bound (P10) < 25% of usual,531,2302,0.879472693032015,0.20286707211120764
+ETS,point forecast < 25% of usual,531,0,0.0,
+ETS,pessimistic bound (P10) < 25% of usual,531,2135,0.8380414312617702,0.20843091334894615
+ARIMA,point forecast < 25% of usual,531,0,0.0,
+ARIMA,pessimistic bound (P10) < 25% of usual,531,2379,0.8738229755178908,0.1950399327448508
+Ridge (linear),point forecast < 25% of usual,531,0,0.0,
+Ridge (linear),pessimistic bound (P10) < 25% of usual,531,1898,0.8116760828625236,0.22708113804004215
+XGBoost,point forecast < 25% of usual,531,14,0.015065913370998116,0.5714285714285714
+XGBoost,pessimistic bound (P10) < 25% of usual,531,1796,0.8229755178907722,0.2433184855233853
+LSTM,point forecast < 25% of usual,531,0,0.0,
+LSTM,pessimistic bound (P10) < 25% of usual,531,1784,0.8173258003766478,0.24327354260089687
+GRU,point forecast < 25% of usual,531,0,0.0,
+GRU,pessimistic bound (P10) < 25% of usual,531,1799,0.8267419962335216,0.24402445803224013
+N-BEATS,point forecast < 25% of usual,531,0,0.0,
+N-BEATS,pessimistic bound (P10) < 25% of usual,531,2173,0.8531073446327684,0.20846755637367695

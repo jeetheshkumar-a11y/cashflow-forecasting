@@ -184,3 +184,87 @@ def shift_plot(shift_df, path):
     fig.tight_layout()
     fig.savefig(path, dpi=130)
     plt.close(fig)
+
+
+# ---------------------------------------------------------------- extended analysis figures
+def _model_color(name):
+    if name in DEEP:
+        return C[0]
+    if name.startswith("XGBoost"):
+        return C[1]
+    return GRAY
+
+
+def target_comparison(tt, path, ref_name):
+    """Three panels: 30-day MAE for income, expenses and net, each sorted on its own.
+    Deep models blue, XGBoost orange, everything else grey."""
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.8), sharey=False)
+    for ax, k in zip(axes, ("income", "expense", "net")):
+        d = tt[tt.target == k].sort_values("MAE", ascending=False)
+        ax.barh(d.model, d.MAE, color=[_model_color(m) for m in d.model], height=0.65)
+        ref = d.loc[d.model == ref_name, "MAE"]
+        if len(ref):
+            ax.axvline(float(ref.iloc[0]), color=INK2, lw=1, ls="--")
+        for y, (v, m) in enumerate(zip(d.MAE, d.model)):
+            ax.text(v, y, f" {_inr(v)}", va="center", fontsize=8, color=INK2)
+        ax.set_title({"income": "Income", "expense": "Expenses", "net": "Net cash flow"}[k], loc="left")
+        ax.set_xlim(0, d.MAE.max() * 1.22)
+        ax.xaxis.set_major_formatter(_inr)
+        ax.tick_params(axis="y", labelsize=8)
+        ax.grid(axis="y", visible=False)
+    axes[0].set_xlabel("Mean absolute error of the 30-day total (lower is better)")
+    fig.suptitle("Which model forecasts each target best?  Blue = deep learning, orange = XGBoost, "
+                 f"dashed = {ref_name}", x=0.01, ha="left", fontsize=11, color=INK)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def irregular_income_plot(bg, path, models):
+    """Income error (% of typical income) per volatility group, one bar per model."""
+    d = bg[(bg.grouping == "volatility_group") & bg.model.isin(models)]
+    groups = ["steady", "variable", "highly volatile"]
+    fig, ax = plt.subplots(figsize=(10, 4.4))
+    w = 0.8 / len(models)
+    for i, m in enumerate(models):
+        v = [float(d[(d.model == m) & (d.group == g)]["income error % of typical income"].iloc[0]) for g in groups]
+        ax.bar(np.arange(3) + (i - (len(models) - 1) / 2) * w, v, w * 0.92, color=C[i % len(C)], label=m)
+    ax.set_xticks(np.arange(3), [f"{g} income" for g in groups])
+    ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
+    ax.set_ylabel("30-day income error, % of typical income")
+    ax.set_title("Forecasting gets much harder as income gets more irregular", loc="left")
+    ax.legend(ncol=min(len(models), 4), fontsize=8, loc="upper left")
+    ax.grid(axis="x", visible=False)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def alert_plot(al, path):
+    """Precision vs recall of shortfall alerts (each model at both thresholds + the rule of thumb)."""
+    fig, ax = plt.subplots(figsize=(7.5, 5.2))
+    for _, r in al.iterrows():
+        rule = r.threshold == "-"
+        crit = "critical" in str(r.threshold)
+        color = INK if rule else _model_color(r.model)
+        ax.scatter(r.recall, r.precision, s=70, color=color, marker="s" if rule else ("o" if crit else "^"),
+                   edgecolor="#fcfcfb", linewidth=1.5, zorder=3)
+    best = al[al.threshold != "-"].sort_values("F1", ascending=False).iloc[0]
+    rule = al[al.threshold == "-"].iloc[0]
+    ax.annotate(f"best model alert: {best.model}, {best.threshold}", (best.recall, best.precision),
+                xytext=(-40, 40), textcoords="offset points", fontsize=8, color=INK, ha="center",
+                arrowprops=dict(arrowstyle="-", color=INK2, lw=0.8))
+    ax.text(0.03, 0.04, "colour: blue = deep learning, orange = XGBoost, grey = other models",
+            transform=ax.transAxes, fontsize=8, color=INK2)
+    ax.annotate("rule of thumb (no model)", (rule.recall, rule.precision), xytext=(8, 4),
+                textcoords="offset points", fontsize=8, color=INK)
+    ax.set_xlabel("Recall: share of real shortfalls that got an alert")
+    ax.set_ylabel("Precision: share of alerts that were right")
+    for a in (ax.xaxis, ax.yaxis):
+        a.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
+    ax.set_xlim(0, 1.02)
+    ax.set_ylim(0, 1.02)
+    ax.set_title("Cash-shortage alerts: ▲ P >= 20%, ● P >= 50%, ■ rule of thumb", loc="left", fontsize=11)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)

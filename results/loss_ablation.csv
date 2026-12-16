@@ -1,0 +1,9 @@
+model,expense,income,net,training loss
+GRU,14590.571939686328,28807.294470484765,31781.10421366542,"squared error of each day (MSE, main models)"
+GRU (mae loss),57451.00692288583,56341.56599046088,31314.44213770761,absolute error of each day (MAE)
+GRU (total_mae loss),14144.739688826487,28193.270577010946,31116.22533517441,absolute error of 30-day totals + daily MSE
+LSTM,14571.289166448707,28776.81838074517,31754.222348805608,"squared error of each day (MSE, main models)"
+LSTM (mae loss),57445.865324385086,56340.7490404366,31314.040541325594,absolute error of each day (MAE)
+LSTM (total_mae loss),13895.253707427342,28244.75060089247,30835.488670831703,absolute error of 30-day totals + daily MSE
+XGBoost,12790.796891031403,27666.18892463806,29713.643956655367,absolute error of 30-day totals
+XGBoost (squared loss),13172.14883547824,29828.776817955633,31141.37001561011,squared error of 30-day totals

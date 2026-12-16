@@ -1,8 +1,9 @@
 """Full experiment: simulate -> train -> backtest -> uncertainty -> figures.
 
     python scripts/run_experiment.py              # full run (~1-2 h on a laptop CPU)
-    python scripts/run_experiment.py --quick      # ~5 min smoke run
+    python scripts/run_experiment.py --quick      # ~5-10 min smoke run (models -> results_quick/artifacts)
     python scripts/run_experiment.py --with-chronos   # also Chronos (needs internet + torch)
+    python scripts/run_experiment.py --no-arima       # skip ARIMA (the slowest model, ~30-40 min)
 
 Outputs go to results/ (tables + figures) and artifacts/ (models used by the demo).
 Predictions are cached in results/cache/ so re-running only redoes what changed.
@@ -25,7 +26,10 @@ from cashflow import plots
 from cashflow.conformal import ShortfallRisk, balance_fan, min_balance_path, split_conformal
 from cashflow.features import Series
 from cashflow.metrics import paired_bootstrap, per_window_errors, reliability_table
-from cashflow.models.baselines import ETS, HistoricMean, ProphetModel, RidgeDirect, SeasonalNaive
+from cashflow import analysis
+from cashflow.alerts import evaluate_alerts, evaluate_deficit_alerts
+from cashflow.models.baselines import ARIMAModel, ETS, HistoricMean, ProphetModel, RidgeDirect, SeasonalNaive
+from cashflow.models.xgb import XGBForecaster
 from cashflow.models.deep import KerasForecaster
 from cashflow.pipeline import Split, fit_predict, net_total, point_table, uncertainty_report
 from cashflow.simulate import SimConfig, shifted_config, simulate
@@ -43,6 +47,9 @@ def main():
     ap.add_argument("--prophet-every", type=int, default=4, help="run Prophet on every k-th user (it is slow)")
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--with-chronos", action="store_true")
+    ap.add_argument("--no-arima", action="store_true", help="skip ARIMA (refitted per user and origin: slow)")
+    ap.add_argument("--no-ablation", action="store_true",
+                    help="skip the loss ablation (LSTM/GRU trained with MAE loss, XGBoost with squared loss)")
     ap.add_argument("--out", default=str(ROOT / "results"))
     args = ap.parse_args()
     if args.quick:
@@ -50,7 +57,9 @@ def main():
         args.out = str(ROOT / "results_quick")
 
     out = Path(args.out); figs = out / "figures"; cache = out / "cache"
-    for p in (out, figs, cache, ROOT / "artifacts"):
+    # quick runs must not overwrite the trained demo models in artifacts/
+    art = out / "artifacts" if args.quick else ROOT / "artifacts"
+    for p in (out, figs, cache, art):
         p.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------------ data
@@ -67,12 +76,27 @@ def main():
     eval_sets = {"cal": (Wc, S), "test": (Wt, S), "cal_shift": (Wc_s, S_shift), "test_shift": (Wt_s, S_shift)}
 
     # ------------------------------------------------------------------ models
-    models = [HistoricMean(), SeasonalNaive(1), SeasonalNaive(3), ETS(), RidgeDirect()]
+    models = [HistoricMean(), SeasonalNaive(1), SeasonalNaive(3), ETS()]
+    if not args.no_arima:
+        models.append(ARIMAModel())
+    models += [RidgeDirect(), XGBForecaster()]
     for kind in ("lstm", "gru", "nbeats"):
         for seed in range(args.seeds):
             m = KerasForecaster(kind, epochs=args.epochs, seed=seed)
             m.name_seed = f"{m.name}#s{seed}"
             models.append(m)
+    ablation = []
+    if not args.no_ablation:
+        for kind in ("lstm", "gru"):
+            for loss in ("mae", "total_mae"):
+                m = KerasForecaster(kind, epochs=args.epochs, seed=0, loss=loss)
+                m.name_seed = m.name
+                m.ablation = True
+                ablation.append(m)
+        mx = XGBForecaster(objective="reg:squarederror")
+        mx.ablation = True
+        ablation.append(mx)
+    models += ablation
     if args.with_chronos:
         from cashflow.models.chronos_model import ChronosModel
         models.append(ChronosModel())
@@ -93,8 +117,15 @@ def main():
         timing[key] = P["fit_seconds"] + sum(P[k + "_seconds"] for k in eval_sets)
         np.savez_compressed(f, fit_seconds=timing[key],
                             **{f"{k}_i": P[k][0] for k in eval_sets}, **{f"{k}_e": P[k][1] for k in eval_sets})
-        if hasattr(m, "kind") and getattr(m, "seed", 1) == 0:
-            m.save(ROOT / "artifacts" / f"{m.kind}.keras")
+        if isinstance(m, XGBForecaster) and not getattr(m, "ablation", False):
+            # the direct-net regressor and feature importance are needed later
+            np.savez_compressed(cache / "XGBoost_direct_net.npz",
+                                **{k: m.predict_totals(W, SS)["net"] for k, (W, SS) in eval_sets.items()})
+            (out / "xgboost_feature_importance.json").write_text(json.dumps(m.feature_importance(), indent=2))
+            import joblib
+            joblib.dump(m, art / "xgboost.joblib", compress=3)
+        if hasattr(m, "kind") and getattr(m, "seed", 1) == 0 and not getattr(m, "ablation", False):
+            m.save(art / f"{m.kind}.keras")
         log(f"  done {key} in {timing[key]:.0f}s")
 
     # Prophet on a subset of users (slow: one fit per user, origin and series)
@@ -115,7 +146,7 @@ def main():
 
     # ------------------------------------------------------------------ point accuracy
     deep_names = ["LSTM", "GRU", "N-BEATS"]
-    simple = [m.name for m in models if not hasattr(m, "kind")]
+    simple = [m.name for m in models if not hasattr(m, "kind") and not getattr(m, "ablation", False)]
     rows = []
     for name in simple:
         rows.append(point_table({name: preds[name]}, Wt).iloc[0].to_dict() | {"seed std (net)": 0.0})
@@ -236,14 +267,107 @@ def main():
                         figs / f"fan_{n.replace(' ', '_').replace('(', '').replace(')', '')}.png",
                         f"User {u} ({S.persona[u]}), {n}", ps)
 
+    # ------------------------------------------------------------------ extended analysis
+    # 1) income, expenses and net forecast separately (+ XGBoost's direct-net model)
+    Ptest = {n: P["test"] for n, P in P0.items()}
+    Pcal = {n: P["cal"] for n, P in P0.items()}
+    extra_net = {}
+    if (cache / "XGBoost_direct_net.npz").exists():
+        extra_net["XGBoost (direct net)"] = np.load(cache / "XGBoost_direct_net.npz")["test"]
+    tt = analysis.target_table(Ptest, Wt, ref, extra_net)
+    tt.to_csv(out / "targets_accuracy.csv", index=False)
+    log("\n" + tt.pivot(index="model", columns="target", values="MAE").round(0).sort_values("net").to_string())
+    analysis.target_significance(Ptest, Wt, {}, ref).to_csv(out / "targets_significance.csv", index=False)
+    plots.target_comparison(tt, figs / "targets_comparison.png", ref)
+
+    # 1b) loss ablation: is XGBoost better because of trees, or because it is trained for MAE?
+    if ablation:
+        abl = {n: P0[n]["test"] for n in ("LSTM", "GRU", "XGBoost")}
+        abl.update({getattr(m, "name_seed", m.name): preds[getattr(m, "name_seed", m.name)]["test"] for m in ablation})
+        at = analysis.target_table(abl, Wt, "XGBoost").pivot(index="model", columns="target", values="MAE")
+        def loss_label(i):
+            if "total_mae" in i:
+                return "absolute error of 30-day totals + daily MSE"
+            if "mae loss" in i:
+                return "absolute error of each day (MAE)"
+            if i == "XGBoost":
+                return "absolute error of 30-day totals"
+            if "squared" in i:
+                return "squared error of 30-day totals"
+            return "squared error of each day (MSE, main models)"
+        at["training loss"] = [loss_label(i) for i in at.index]
+        at.to_csv(out / "loss_ablation.csv")
+        log("\nloss ablation (30-day MAE)\n" + at.round(0).to_string())
+
+    # 2) robustness: every deep seed vs the best non-deep model, per target
+    rob = []
+    truth = analysis._totals(Wt)
+    for k in analysis.TARGETS:
+        nondeep = tt[(tt.target == k) & ~tt.model.isin(deep_names) & (tt.model != "XGBoost (direct net)")]
+        best_nd = nondeep.sort_values("MAE").iloc[0].model
+        e_nd = np.abs(analysis._totals(Wt, P0[best_nd]["test"])[k] - truth[k])
+        for dn in deep_names:
+            for key in [q for q in preds if q.startswith(dn + "#")]:
+                e = np.abs(analysis._totals(Wt, preds[key]["test"])[k] - truth[k])
+                d, lo, hi = paired_bootstrap(e, e_nd, Wt.user)
+                rob.append({"target": k, "deep run": key, "vs": best_nd, "MAE difference": d,
+                            "95% lower": lo, "95% upper": hi,
+                            "verdict": "deep better" if hi < 0 else ("deep worse" if lo > 0 else "tie")})
+    rob = pd.DataFrame(rob)
+    rob.to_csv(out / "seed_robustness.csv", index=False)
+    log("\n" + rob.groupby(["target", "vs"]).verdict.value_counts().unstack(fill_value=0).to_string())
+
+    # 3) uncertainty for each target separately (90% and 80% normalized conformal)
+    ti = pd.concat([analysis.target_intervals(Pcal, Wc, Ptest, Wt, a) for a in (0.1, 0.2)])
+    ti.to_csv(out / "targets_intervals.csv", index=False)
+
+    # 4) irregular income: accuracy and coverage per income pattern, income droughts
+    bg, drought, prof = analysis.irregular_income_report(Ptest, Pcal, Wc, Wt, S)
+    bg.to_csv(out / "irregular_income_by_group.csv", index=False)
+    drought.to_csv(out / "income_drought_detection.csv", index=False)
+    prof.groupby(["persona", "pattern"]).size().unstack(fill_value=0).to_csv(out / "income_patterns.csv")
+    show = [m for m in ["GRU", "LSTM", "N-BEATS", "XGBoost", "ARIMA", "Ridge (linear)", ref] if m in Ptest]
+    plots.irregular_income_plot(bg, figs / "irregular_income.png", show)
+
+    # 5) cash-shortage alerts: precision / recall / warning time, and deficit alerts
+    al = evaluate_alerts(probs, Wt, S)
+    al.to_csv(out / "alerts_shortfall.csv", index=False)
+    plots.alert_plot(al, figs / "alerts_shortfall.png")
+    log(f"\nshortfall alerts on {al.attrs['n_windows']} windows with {al.attrs['n_events']} shortfalls\n"
+        + al.round(3).to_string(index=False))
+    evaluate_deficit_alerts({n: net_total(Wt, P) for n, P in Ptest.items()}, Wt).to_csv(
+        out / "alerts_deficit.csv", index=False)
+
+    # 6) what-if stress scenarios over the whole test population (best risk model)
+    from cashflow.forecast_api import SCENARIOS, apply_scenario
+    P_r = P0[best_risk]
+    risk_r = ShortfallRisk().fit(min_balance_path(Wc.b0, Wc.y_inc - Wc.y_exp),
+                                 min_balance_path(Wc.b0, P_r["cal"][0] - P_r["cal"][1]), Wc.sigma)
+    ok = Wt.b0 >= 0
+    st_rows = []
+    for name, kw in {"Base forecast": {}, **SCENARIOS}.items():
+        flows = [apply_scenario(pi, pe, **kw) for pi, pe in zip(P_r["test"][0], P_r["test"][1])]
+        net = np.array([fi - fe for fi, fe in flows])
+        pr = risk_r.predict_proba(min_balance_path(Wt.b0, net), Wt.sigma)[ok]
+        st_rows.append({"scenario": name, "model": best_risk, "mean P(short)": pr.mean(),
+                        "share at high risk (P >= 50%)": (pr >= 0.5).mean(),
+                        "share at any risk (P >= 20%)": (pr >= 0.2).mean()})
+    pd.DataFrame(st_rows).to_csv(out / "stress_scenarios.csv", index=False)
+    log("\n" + pd.DataFrame(st_rows).round(3).to_string(index=False))
+
     # ------------------------------------------------------------------ demo artifacts
     demo = {}
-    for n in ["GRU", "N-BEATS", "LSTM", ref, "ETS"]:
+    for n in [m for m in ["GRU", "N-BEATS", "LSTM", "XGBoost", "ARIMA", ref, "ETS"] if m in P0]:
         P = P0[n]
         demo[n] = dict(cal_true_net=(Wc.y_inc - Wc.y_exp).astype("float32"),
                        cal_pred_net=(P["cal"][0] - P["cal"][1]).astype("float32"),
-                       cal_sigma=Wc.sigma.astype("float32"), cal_b0=Wc.b0.astype("float32"))
-    np.savez_compressed(ROOT / "artifacts" / "calibration.npz",
+                       cal_sigma=Wc.sigma.astype("float32"), cal_b0=Wc.b0.astype("float32"),
+                       # separate income / expense intervals in the demo
+                       cal_true_inc=Wc.y_inc.sum(1).astype("float32"), cal_pred_inc=P["cal"][0].sum(1).astype("float32"),
+                       cal_sigma_inc=Wc.sigma_inc.astype("float32"),
+                       cal_true_exp=Wc.y_exp.sum(1).astype("float32"), cal_pred_exp=P["cal"][1].sum(1).astype("float32"),
+                       cal_sigma_exp=Wc.sigma_exp.astype("float32"))
+    np.savez_compressed(art / "calibration.npz",
                         **{f"{n}|{k}": v for n, d in demo.items() for k, v in d.items()})
     summary = {"n_users": args.users, "seeds": args.seeds, "windows": {"train": len(Wtr), "val": len(Wval),
                "cal": len(Wc), "test": len(Wt)}, "headline": headline, "reference": ref,
